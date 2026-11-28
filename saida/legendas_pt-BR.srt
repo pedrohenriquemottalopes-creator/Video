@@ -1,0 +1,100 @@
+1
+00:00:00,040 --> 00:00:01,015
+Continua correndo!
+
+2
+00:00:02,370 --> 00:00:02,915
+Cuidado!
+
+3
+00:00:03,150 --> 00:00:04,078
+Tá chegando perto!
+
+4
+00:00:04,610 --> 00:00:05,875
+A gente não vai conseguir!
+
+5
+00:00:07,220 --> 00:00:07,881
+Mais rápido!
+
+6
+00:00:08,020 --> 00:00:09,149
+Segura, pessoal!
+
+7
+00:00:09,000 --> 00:00:09,650
+Não solta!
+
+8
+00:00:10,340 --> 00:00:11,257
+Não tá aguentando!
+
+9
+00:00:11,550 --> 00:00:12,467
+Ela tá passando!
+
+10
+00:00:13,140 --> 00:00:14,405
+Não pode deixar sair!
+
+11
+00:00:14,660 --> 00:00:15,031
+Força!
+
+12
+00:00:15,460 --> 00:00:16,005
+Força!
+
+13
+00:00:18,340 --> 00:00:19,292
+O que é aquilo?
+
+14
+00:00:19,460 --> 00:00:20,909
+Ah, não! Olha!
+
+15
+00:00:20,740 --> 00:00:21,378
+Esconde!
+
+16
+00:00:21,460 --> 00:00:22,144
+Tá vindo!
+
+17
+00:00:22,420 --> 00:00:22,826
+Corre!
+
+18
+00:00:27,970 --> 00:00:32,500
+Calma! Nós viemos ajudar vocês!
+
+19
+00:00:33,960 --> 00:00:36,600
+Isso é a manutenção autônoma.
+
+20
+00:00:36,600 --> 00:00:39,440
+Com ela, vocês vão vencer a caldeira. Então bora trabalhar!
+
+21
+00:00:40,870 --> 00:00:44,500
+Achou anomalia? Etiqueta vermelha.
+
+22
+00:00:44,500 --> 00:00:48,240
+Está tudo certo. Trabalho feito. Isso aí. Tudo conforme o plano.
+
+23
+00:00:52,450 --> 00:00:56,000
+Problema resolvido. Etiqueta azul fechada.
+
+24
+00:00:56,000 --> 00:00:59,890
+Agora sim! Cuidaram de mim direitinho!
+
+25
+00:01:01,350 --> 00:01:02,870
+Quem cuida vence.
+
