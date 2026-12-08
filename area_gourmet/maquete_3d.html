@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const params = new URLSearchParams(location.search);
+const VIEW = params.get('view') || '1';
+const W = +(params.get('w') || 2000), H = +(params.get('h') || 1500);
+
+// ---------- seeded random ----------
+let seed = 1234567;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+// ---------- renderer ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.72;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07080b);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.32;
+
+// ---------- canvas textures ----------
+function canvasTex(w, h, draw, srgb = true) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); draw(g, w, h);
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+function noise(g, w, h, n, colors, rmin, rmax, alpha) {
+  for (let i = 0; i < n; i++) {
+    g.globalAlpha = alpha * (0.4 + rnd() * 0.6);
+    g.fillStyle = colors[Math.floor(rnd() * colors.length)];
+    const r = rmin + rnd() * (rmax - rmin);
+    g.beginPath(); g.arc(rnd() * w, rnd() * h, r, 0, 7); g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+// Large-format porcelain floor (90x90), soft warm grey with faint cloud
+const floorTex = canvasTex(1024, 1024, (g, w, h) => {
+  g.fillStyle = '#cfc8bd'; g.fillRect(0, 0, w, h);
+  g.filter = 'blur(18px)'; noise(g, w, h, 260, ['#d9d3c9', '#c4bcaf', '#dcd6cd'], 20, 70, 0.35);
+  g.filter = 'blur(1px)'; noise(g, w, h, 3000, ['#b9b0a3', '#e3ddd4'], 0.5, 1.6, 0.25);
+  g.filter = 'none';
+  g.strokeStyle = '#a69d90'; g.lineWidth = 3;
+  for (let i = 0; i <= 2; i++) { const p = i * w / 2; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, h); g.stroke(); g.beginPath(); g.moveTo(0, p); g.lineTo(w, p); g.stroke(); }
+});
+
+// Calacatta-like marble
+function marble(base, vein, vein2) {
+  return canvasTex(1024, 1024, (g, w, h) => {
+    g.fillStyle = base; g.fillRect(0, 0, w, h);
+    g.filter = 'blur(24px)'; noise(g, w, h, 120, ['#ffffff', '#e4dfd8'], 30, 90, 0.4);
+    for (let k = 0; k < 14; k++) {
+      g.filter = `blur(${k < 4 ? 1.2 : 0.6}px)`;
+      g.strokeStyle = k < 4 ? vein : vein2; g.lineWidth = k < 4 ? 3 + rnd() * 3 : 0.6 + rnd() * 1.4;
+      g.globalAlpha = 0.35 + rnd() * 0.4;
+      let x = rnd() * w, y = -20; g.beginPath(); g.moveTo(x, y);
+      while (y < h + 20) { x += (rnd() - 0.45) * 40; y += 10 + rnd() * 25; g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.globalAlpha = 1; g.filter = 'none';
+  });
+}
+const marbleTex = marble('#efebe5', '#a39a8e', '#bdb3a6');
+
+function woodTex(base, dark, light, n = 90, vertical = true) {
+  return canvasTex(512, 1024, (g, w, h) => {
+    g.fillStyle = base; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < n; i++) {
+      g.strokeStyle = rnd() < 0.5 ? dark : light; g.globalAlpha = 0.15 + rnd() * 0.35;
+      g.lineWidth = 0.6 + rnd() * 2.5;
+      let x = rnd() * w; g.beginPath(); g.moveTo(x, 0);
+      for (let y = 0; y <= h; y += 32) { x += (rnd() - 0.5) * 3; g.lineTo(x + Math.sin(y / 90 + i) * 4, y); }
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+  });
+}
+const oakTex = woodTex('#a77a4f', '#6b4527', '#c39468');
+const freijoTex = woodTex('#8a6240', '#56391f', '#a97c55');
+const ceilWoodTex = woodTex('#5a3a22', '#2e1d10', '#76502f', 70);
+
+const charcoalTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#3b3b3d'; g.fillRect(0, 0, w, h);
+  g.filter = 'blur(10px)'; noise(g, w, h, 120, ['#454548', '#323234'], 10, 40, 0.5);
+  g.filter = 'none'; noise(g, w, h, 4000, ['#2a2a2b', '#555558'], 0.4, 1.2, 0.5);
+});
+const travertineTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#d6cab5'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 140; i++) {
+    g.strokeStyle = rnd() < 0.6 ? '#c2b39b' : '#e5dccd'; g.globalAlpha = 0.25 + rnd() * 0.4; g.lineWidth = 0.5 + rnd() * 2.5;
+    const y = rnd() * h; const x = rnd() * w; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 40 + rnd() * 200, y + (rnd() - 0.5) * 4); g.stroke();
+  }
+  g.globalAlpha = 1; noise(g, w, h, 600, ['#b5a68e'], 0.5, 2, 0.4);
+  // slab joints
+  g.strokeStyle = '#b8ab95'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+});
+const wallTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#d3cfc9'; g.fillRect(0, 0, w, h);
+  g.filter = 'blur(6px)'; noise(g, w, h, 300, ['#cbc6bf', '#dad6d0'], 6, 20, 0.4); g.filter = 'none';
+});
+
+// Black aluminium cabinet door with fluted smoked glass and brushed-gold pull
+const doorTex = canvasTex(512, 768, (g, w, h) => {
+  g.fillStyle = '#141416'; g.fillRect(0, 0, w, h);
+  const m = 34;
+  for (let x = m; x < w - m; x += 12) {
+    const grd = g.createLinearGradient(x, 0, x + 12, 0);
+    grd.addColorStop(0, '#2c2c30'); grd.addColorStop(0.5, '#4a4a50'); grd.addColorStop(1, '#202023');
+    g.fillStyle = grd; g.fillRect(x, m, 12, h - 2 * m);
+  }
+  g.strokeStyle = '#000'; g.lineWidth = 4; g.strokeRect(m, m, w - 2 * m, h - 2 * m);
+  g.fillStyle = '#b8955a'; g.fillRect(w - m - 4, h * 0.08, 10, h * 0.32); // vertical pull
+});
+const drawerTex = canvasTex(512, 160, (g, w, h) => {
+  g.fillStyle = '#141416'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#26262a'; g.fillRect(14, 14, w - 28, h - 28);
+  g.fillStyle = '#b8955a'; g.fillRect(w * 0.3, h * 0.22, w * 0.4, 8);
+});
+
+// Cooktop (induction, 2 zones)
+const cooktopTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#060606'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#3a3a3a'; g.lineWidth = 3;
+  [[w * 0.5, h * 0.28, 95], [w * 0.5, h * 0.72, 110]].forEach(([x, y, r]) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); g.beginPath(); g.arc(x, y, r - 10, 0, 7); g.stroke(); });
+  g.fillStyle = '#555'; for (let i = 0; i < 5; i++) g.fillRect(w * 0.85, h * 0.3 + i * 40, 22, 6);
+  g.strokeStyle = '#777'; g.lineWidth = 4; g.strokeRect(2, 2, w - 4, h - 4);
+});
+// Griddle (chapa) — brushed dark steel plate with soft heat sheen
+const griddleTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#2b2b2c'; g.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 2) { g.fillStyle = rnd() < 0.5 ? '#333334' : '#252526'; g.globalAlpha = 0.6; g.fillRect(0, y, w, 1); }
+  g.globalAlpha = 1;
+  const rg = g.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w * 0.5);
+  rg.addColorStop(0, 'rgba(120,80,50,0.25)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = rg; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#111'; g.fillRect(0, h - 40, w, 40); // grease channel
+});
+// Iron wood-stove top
+const stoveTopTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#171717'; g.fillRect(0, 0, w, h);
+  noise(g, w, h, 2500, ['#222', '#0e0e0e'], 0.5, 1.5, 0.6);
+  g.strokeStyle = '#2e2e2e'; g.lineWidth = 5;
+  [[w * 0.3, h * 0.35, 70], [w * 0.3, h * 0.35, 45], [w * 0.7, h * 0.35, 70], [w * 0.7, h * 0.35, 45]].forEach(([x, y, r]) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); });
+  g.fillStyle = '#b8955a'; g.fillRect(20, h - 30, w - 40, 8); // brass rail
+});
+
+// Face of the lower block: pizza oven (left/back), firewood niche, wood-stove firebox door (front)
+function lowerFace(glow) {
+  return canvasTex(1500, 860, (g, w, h) => {
+    if (glow) { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); }
+    else {
+      const img = charcoalTex.image; for (let x = 0; x < w; x += 512) for (let y = 0; y < h; y += 512) g.drawImage(img, x, y);
+      g.strokeStyle = '#2b2b2d'; g.lineWidth = 3; for (let x = 0; x < w; x += 600) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    }
+    // pizza oven arch
+    const ax = 290, ay = 560, aw = 200, ahh = 230;
+    g.save(); g.beginPath(); g.moveTo(ax - aw, ay + 40); g.lineTo(ax - aw, ay - ahh + aw); g.arc(ax, ay - ahh + aw, aw, Math.PI, 0); g.lineTo(ax + aw, ay + 40); g.closePath();
+    if (!glow) { g.fillStyle = '#b5552c'; g.fill(); g.clip();
+      for (let y = 0; y < h; y += 34) for (let x = (y / 34) % 2 ? -40 : 0; x < w; x += 80) { g.fillStyle = ['#a84b25', '#bf6234', '#94401f'][Math.floor(rnd() * 3)]; g.fillRect(x + 2, y + 2, 76, 30); }
+      const rg = g.createRadialGradient(ax, ay - 20, 10, ax, ay - 60, 260); rg.addColorStop(0, '#120804'); rg.addColorStop(0.75, 'rgba(25,10,4,0.92)'); rg.addColorStop(1, 'rgba(30,12,5,0.5)');
+      g.fillStyle = rg; g.fillRect(0, 0, w, h);
+    } else { g.clip(); const rg = g.createRadialGradient(ax, ay + 20, 5, ax, ay, 170); rg.addColorStop(0, '#ff7a1a'); rg.addColorStop(0.3, '#a8320a'); rg.addColorStop(1, '#000'); g.fillStyle = rg; g.fillRect(0, 0, w, h); }
+    g.restore();
+    if (!glow) { g.strokeStyle = '#111'; g.lineWidth = 16; g.beginPath(); g.moveTo(ax - aw - 8, ay + 40); g.lineTo(ax - aw - 8, ay - ahh + aw); g.arc(ax, ay - ahh + aw, aw + 8, Math.PI, 0); g.lineTo(ax + aw + 8, ay + 40); g.stroke();
+      g.fillStyle = '#1a1a1a'; g.fillRect(ax - aw - 30, ay + 40, 2 * aw + 60, 26); }
+    // firewood niche
+    const nx = 620, ny = 300, nw = 360, nh = 470;
+    if (!glow) {
+      g.fillStyle = '#141210'; g.fillRect(nx, ny, nw, nh);
+      for (let row = 0; row < 7; row++) for (let col = 0; col < 6; col++) {
+        const cx = nx + 32 + col * 59 + (row % 2) * 28, cy = ny + nh - 34 - row * 62; if (cx > nx + nw - 26) continue;
+        const r = 27 + rnd() * 5;
+        g.fillStyle = '#5b3b22'; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
+        g.fillStyle = '#c49a6c'; g.beginPath(); g.arc(cx, cy, r - 5, 0, 7); g.fill();
+        g.strokeStyle = '#9c7449'; g.lineWidth = 1.5; for (let k = 6; k < r - 6; k += 6) { g.beginPath(); g.arc(cx + 1, cy - 1, k, 0, 7); g.stroke(); }
+      }
+      g.strokeStyle = '#b8955a'; g.lineWidth = 6; g.strokeRect(nx, ny, nw, nh);
+    } else { const lg = g.createLinearGradient(0, ny, 0, ny + 18); lg.addColorStop(0, '#ffcf8a'); lg.addColorStop(1, '#000'); g.fillStyle = lg; g.fillRect(nx + 6, ny + 4, nw - 12, 18); }
+    // wood-stove firebox (cast iron door with glass)
+    const dx = 1070, dy = 140, dw = 360, dh = 330;
+    if (!glow) {
+      g.fillStyle = '#121212'; g.fillRect(dx, dy, dw, dh);
+      g.fillStyle = '#060606'; g.fillRect(dx + 30, dy + 30, dw - 60, dh - 110);
+      g.fillStyle = '#1c1c1c'; g.fillRect(dx, dy + dh + 40, dw, 120);
+      g.fillStyle = '#b8955a'; g.fillRect(dx + dw - 70, dy + dh - 60, 50, 12); g.fillRect(dx + dw - 70, dy + dh + 90, 50, 12);
+    } else { const rg = g.createRadialGradient(dx + dw / 2, dy + dh - 110, 5, dx + dw / 2, dy + dh - 110, 160); rg.addColorStop(0, '#ff8c2a'); rg.addColorStop(0.35, '#a02c08'); rg.addColorStop(1, '#000'); g.fillStyle = rg; g.fillRect(dx + 30, dy + 30, dw - 60, dh - 110); }
+  });
+}
+// Churrasqueira face: travertine surround, black steel frame, grill & embers
+function bbqFace(glow) {
+  return canvasTex(800, 950, (g, w, h) => {
+    if (!glow) { g.drawImage(travertineTex.image, 0, 0, 512, 512, 0, 0, w, h); } else { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); }
+    const x = 90, y = 170, ow = w - 180, oh = 560;
+    if (!glow) {
+      g.fillStyle = '#0c0b0a'; g.fillRect(x, y, ow, oh);
+      for (let yy = y; yy < y + oh; yy += 40) for (let xx = x + ((yy / 40) % 2 ? -45 : 0); xx < x + ow; xx += 90) { g.fillStyle = 'rgba(120,55,25,0.35)'; g.fillRect(Math.max(x, xx + 2), yy + 2, 86, 36); }
+      const lg = g.createLinearGradient(0, y, 0, y + oh); lg.addColorStop(0, 'rgba(0,0,0,0.85)'); lg.addColorStop(1, 'rgba(0,0,0,0.2)'); g.fillStyle = lg; g.fillRect(x, y, ow, oh);
+      g.strokeStyle = '#999'; g.lineWidth = 5; for (let k = 0; k < 7; k++) { const gx = x + 40 + k * (ow - 80) / 6; g.beginPath(); g.moveTo(gx, y + 260); g.lineTo(gx, y + 330); g.stroke(); }
+      g.fillStyle = '#888'; g.fillRect(x + 20, y + 300, ow - 40, 8);
+      g.strokeStyle = '#111'; g.lineWidth = 22; g.strokeRect(x - 11, y - 11, ow + 22, oh + 22);
+      g.fillStyle = '#b8955a'; g.fillRect(x - 22, y + oh + 14, ow + 44, 8);
+    } else {
+      const rg = g.createRadialGradient(w / 2, y + oh - 40, 10, w / 2, y + oh - 40, 330); rg.addColorStop(0, '#ff6a12'); rg.addColorStop(0.3, '#8a2406'); rg.addColorStop(1, '#000');
+      g.fillStyle = rg; g.fillRect(x, y + oh - 220, ow, 220);
+    }
+  });
+}
+const signTex = canvasTex(400, 520, (g, w, h) => {
+  g.fillStyle = '#111'; g.fillRect(0, 0, w, h); g.fillStyle = '#f2efe9'; g.fillRect(24, 24, w - 48, h - 48);
+  g.fillStyle = '#222'; g.textAlign = 'center';
+  g.font = 'italic 54px Georgia, serif'; g.fillText('Paciência', w / 2, 150);
+  g.font = '30px Georgia, serif'; g.fillText('é a', w / 2, 210);
+  g.font = 'bold 70px Arial, sans-serif'; g.fillText('CHAVE', w / 2, 290);
+  g.font = '30px Georgia, serif'; g.fillText('para o', w / 2, 345);
+  g.font = 'italic 56px Georgia, serif'; g.fillText('sucesso', w / 2, 420);
+});
+
+// ---------- materials ----------
+const M = (o) => new THREE.MeshStandardMaterial(o);
+function rep(tex, rx, ry) { const t = tex.clone(); t.needsUpdate = true; t.repeat.set(rx, ry); return t; }
+const mats = {
+  wall: M({ map: rep(wallTex, 2, 2), roughness: 0.92 }),
+  wallDark: M({ color: 0x6f6b66, roughness: 0.95 }),
+  floor: M({ map: rep(floorTex, 4.4 / 1.8, 8 / 1.8), roughness: 0.22, metalness: 0.0, color: 0xd8d2c8 }),
+  marble: M({ map: rep(marbleTex, 1, 4), roughness: 0.18 }),
+  marbleV: M({ map: rep(marbleTex, 1, 1), roughness: 0.2 }),
+  oak: M({ map: rep(oakTex, 1, 1), roughness: 0.55 }),
+  freijo: M({ map: rep(freijoTex, 1, 1), roughness: 0.6 }),
+  ceil: M({ map: rep(ceilWoodTex, 4, 1), roughness: 0.75 }),
+  beam: M({ map: rep(ceilWoodTex, 1, 4), roughness: 0.7, color: 0xb08f78 }),
+  charcoal: M({ map: rep(charcoalTex, 2, 1), roughness: 0.55 }),
+  travertine: M({ map: rep(travertineTex, 1, 1), roughness: 0.7, color: 0xd9cdb8 }),
+  graniteBlack: M({ color: 0x0f0f10, roughness: 0.15, metalness: 0.1 }),
+  blackMetal: M({ color: 0x151517, roughness: 0.35, metalness: 0.7 }),
+  gold: M({ color: 0xc9a46a, roughness: 0.28, metalness: 1.0 }),
+  steel: M({ color: 0xc8c9cb, roughness: 0.28, metalness: 1.0 }),
+  inox: M({ color: 0xb9bbbe, roughness: 0.38, metalness: 0.9 }),
+  door: M({ map: doorTex, roughness: 0.32, metalness: 0.45 }),
+  drawer: M({ map: drawerTex, roughness: 0.35, metalness: 0.45 }),
+  kick: M({ color: 0x0b0b0c, roughness: 0.8 }),
+  leaf: M({ color: 0x2f5a2a, roughness: 0.7 }),
+  leaf2: M({ color: 0x4a7a35, roughness: 0.7 }),
+  pot: M({ color: 0xd9d4cc, roughness: 0.6 }),
+  potDark: M({ color: 0x2c2b29, roughness: 0.6 }),
+  fabric: M({ color: 0xcdbfa8, roughness: 0.95 }),
+};
+
+// ---------- helpers ----------
+function box(x0, x1, y0, y1, z0, z1, mat, cast = true, recv = true) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat);
+  m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.castShadow = cast; m.receiveShadow = recv; scene.add(m); return m;
+}
+function plane(w, h, mat, pos, rotY = 0, rotX = 0) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  m.position.copy(pos); m.rotation.set(rotX, rotY, 0, 'YXZ'); m.receiveShadow = true; scene.add(m); return m;
+}
+function cyl(rt, rb, h, mat, x, y, z, seg = 32) { const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m; }
+const leafGeo = new THREE.SphereGeometry(1, 10, 8);
+function bush(x, y, z, n, rx, ry, rz, size = 0.1) {
+  for (let i = 0; i < n; i++) {
+    const l = new THREE.Mesh(leafGeo, rnd() < 0.5 ? mats.leaf : mats.leaf2);
+    const sz = size * (0.7 + rnd() * 0.6); l.scale.set(sz * 0.35, sz, sz * 0.05);
+    l.position.set(x + (rnd() - 0.5) * rx, y + rnd() * ry, z + (rnd() - 0.5) * rz);
+    l.rotation.set((rnd() - 0.5) * 1.6, rnd() * 6.3, (rnd() - 0.5) * 1.6); l.castShadow = true; scene.add(l);
+  }
+}
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+// ---------- room shell (unchanged structure) ----------
+const ZB = -5.2, ZF = 0.65, XL = -2.0, XR = 2.2, HC = 2.85;
+plane(6.5, 9, mats.floor, V(-0.9, 0, -1.6), 0, -Math.PI / 2);
+plane(XR + 3.6, HC, mats.wall, V((XR - 3.6) / 2, HC / 2, ZB));                     // back wall
+plane(ZF - ZB + 0.2, HC, mats.wall, V(XR, HC / 2, (ZB + ZF) / 2), -Math.PI / 2);     // right wall
+plane(ZF - ZB, HC, mats.wallDark, V(-3.6, HC / 2, (ZB + ZF) / 2), Math.PI / 2);      // far wall of adjacent area
+// existing low wall (mureta) on the left, clad on the kitchen side
+box(-2.25, XL, 0, 1.08, ZB, 0.35, mats.wall);
+box(-2.3, XL + 0.03, 1.08, 1.11, ZB, 0.35, mats.marble);                           // marble cap
+// existing pillar front-left
+box(-2.5, XL, 0, HC, 0.35, ZF, mats.wall);
+// roof: wood lining + beams
+plane(6.5, ZF - ZB + 1, mats.ceil, V(-0.9, HC, (ZB + ZF) / 2), 0, Math.PI / 2);
+for (const z of [-4.7, -2.7, -0.7, 0.5]) box(-3.6, XR, HC - 0.18, HC, z - 0.08, z + 0.08, mats.beam, false);
+box(-3.6, XR, HC - 0.2, HC, ZF - 0.05, ZF + 0.25, mats.beam, false);
+// adjacent area hint (dim)
+box(-3.5, -2.7, 0, 0.9, -4.6, -3.2, M({ color: 0x2a2b2e, roughness: 0.8 }));
+
+// ---------- LEFT: continuous gourmet counter ----------
+const CX0 = XL, CX1 = -1.40, CT = 0.90, CZ0 = ZB, CZ1 = 0.18;
+box(CX0, CX1 + 0.03, 0, 0.1, CZ0, CZ1, mats.kick);                                   // recessed plinth
+box(CX0, CX1, 0.1, CT - 0.03, CZ0, CZ1, mats.blackMetal);                             // carcass
+const slab = box(CX0, CX1 - 0.04, CT - 0.03, CT + 0.01, CZ0, CZ1 + 0.02, mats.marble); // 3cm top + mitred edge
+box(XL, XL + 0.012, CT + 0.01, 1.08, CZ0, CZ1, mats.marbleV);                          // backsplash on the mureta
+// cabinet fronts: black aluminium + fluted smoked glass, drawers under cooking zones
+const fronts = [];
+for (let z = CZ0 + 0.05; z < CZ1 - 0.45; z += 0.5) fronts.push(z);
+fronts.forEach((z, i) => {
+  const isDrawerZone = (z > -3.0 && z < -1.0);
+  if (isDrawerZone) {
+    for (let k = 0; k < 3; k++) {
+      const y0 = 0.12 + k * 0.255; const m = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.245, 0.49), mats.drawer);
+      m.position.set(CX1 + 0.01, y0 + 0.1225, z + 0.245); m.castShadow = true; scene.add(m);
+    }
+  } else {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.75, 0.49), mats.door);
+    m.position.set(CX1 + 0.01, 0.12 + 0.375, z + 0.245); m.castShadow = true; scene.add(m);
+  }
+});
+// end mureta closing the counter, next to the pillar (marble-clad)
+box(CX0, CX1 - 0.04, 0, 1.11, CZ1, 0.35, mats.marbleV);
+box(CX0 - 0.03, CX1 - 0.04, 1.11, 1.14, CZ1 - 0.02, 0.35, mats.marble);
+// under-counter LED strip glow on the floor
+const ledMat = new THREE.MeshBasicMaterial({ color: 0xffd8a0 });
+box(CX1 + 0.02, CX1 + 0.03, 0.095, 0.105, CZ0, CZ1 - 0.02, ledMat, false, false);
+
+// sink (undermount, black) + gourmet faucet
+const sinkZ = -4.25;
+box(-1.92, -1.48, CT + 0.011, CT + 0.013, sinkZ - 0.36, sinkZ + 0.36, M({ color: 0x1a1a1b, roughness: 0.35, metalness: 0.6 }), false);
+box(-1.89, -1.51, CT + 0.012, CT + 0.014, sinkZ - 0.33, sinkZ + 0.33, M({ color: 0x050505, roughness: 0.5 }), false);
+cyl(0.022, 0.026, 0.36, mats.blackMetal, -1.96, CT + 0.19, sinkZ);
+const arc = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.018, 12, 40, Math.PI), mats.blackMetal);
+arc.position.set(-1.80, CT + 0.37, sinkZ); arc.rotation.set(0, 0, 0); arc.castShadow = true; scene.add(arc);
+cyl(0.016, 0.02, 0.12, mats.blackMetal, -1.64, CT + 0.31, sinkZ);
+cyl(0.012, 0.012, 0.09, mats.gold, -1.96, CT + 0.05, sinkZ + 0.17);
+// cooktop (induction)
+const ctZ = -2.6;
+box(-1.90, -1.46, CT + 0.011, CT + 0.018, ctZ - 0.29, ctZ + 0.29, M({ map: cooktopTex, roughness: 0.06, metalness: 0.2 }), false);
+// griddle / chapa for burgers (stainless body, dark steel plate)
+const grZ = -1.55;
+box(-1.93, -1.44, CT + 0.01, CT + 0.08, grZ - 0.38, grZ + 0.38, mats.inox);
+box(-1.89, -1.50, CT + 0.08, CT + 0.087, grZ - 0.34, grZ + 0.34, M({ map: griddleTex, roughness: 0.45, metalness: 0.75 }), false);
+box(-1.93, -1.88, CT + 0.08, CT + 0.15, grZ - 0.38, grZ + 0.38, mats.inox); // back splash guard
+for (const dz of [-0.2, 0, 0.2]) { const k = cyl(0.022, 0.022, 0.03, mats.blackMetal, -1.425, CT + 0.045, grZ + dz, 20); k.rotation.z = Math.PI / 2; }
+// countertop styling
+box(-1.92, -1.62, CT + 0.01, CT + 0.04, -3.55, -3.15, mats.oak);                       // cutting board
+cyl(0.11, 0.07, 0.1, M({ color: 0xe9e4dc, roughness: 0.4 }), -1.77, CT + 0.06, -3.75); // bowl
+for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 12), M({ color: [0xd8a12a, 0x7fa632, 0xc9452c][i % 3], roughness: 0.5 })); s.position.set(-1.77 + (rnd() - 0.5) * 0.1, CT + 0.11, -3.75 + (rnd() - 0.5) * 0.1); scene.add(s); }
+cyl(0.05, 0.05, 0.2, mats.potDark, -1.92, CT + 0.1, -0.6); cyl(0.04, 0.04, 0.26, mats.oak, -1.80, CT + 0.13, -0.55); // utensil jar + grinder
+// herbs in planter on the cap
+for (const z of [-3.9, -0.9]) { box(-2.25, -2.05, 1.11, 1.26, z - 0.25, z + 0.25, mats.potDark); bush(-2.15, 1.27, z, 70, 0.16, 0.14, 0.46, 0.07); }
+
+// ---------- BACK WALL: slatted wood (ripado) panel + floating shelf ----------
+const RX0 = -1.34, RX1 = 0.72;
+box(RX0, RX1, 0, HC - 0.18, ZB, ZB + 0.012, M({ color: 0x1b1714, roughness: 0.9 }), false);
+for (let x = RX0 + 0.02; x < RX1 - 0.03; x += 0.06) box(x, x + 0.035, 0, HC - 0.18, ZB + 0.012, ZB + 0.04, mats.freijo, true, true);
+box(RX0 + 0.12, RX1 - 0.12, 1.42, 1.47, ZB + 0.04, ZB + 0.3, mats.freijo);
+box(RX0 + 0.12, RX1 - 0.12, 1.415, 1.42, ZB + 0.27, ZB + 0.29, ledMat, false, false);
+// shelf decor
+cyl(0.09, 0.07, 0.18, mats.pot, -0.9, 1.56, ZB + 0.17);
+bush(-0.9, 1.3, ZB + 0.2, 60, 0.3, 0.5, 0.2, 0.08);
+box(-0.45, -0.18, 1.47, 1.71, ZB + 0.1, ZB + 0.14, M({ color: 0x8b8578, roughness: 0.9 })); // frame/art
+cyl(0.05, 0.05, 0.22, M({ color: 0x3f2a1a, roughness: 0.4 }), 0.05, 1.58, ZB + 0.16); // wine
+cyl(0.05, 0.05, 0.22, M({ color: 0x1c2a18, roughness: 0.3 }), 0.17, 1.58, ZB + 0.16);
+cyl(0.06, 0.06, 0.12, mats.potDark, 0.4, 1.53, ZB + 0.16);
+// floor plant
+cyl(0.2, 0.16, 0.45, mats.potDark, -0.75, 0.225, ZB + 0.45);
+bush(-0.75, 0.55, ZB + 0.45, 90, 0.6, 1.0, 0.5, 0.2);
+
+// ---------- RIGHT: existing oven/stove/BBQ block, re-clad ----------
+const BX0 = 0.78, BZ0 = ZB, BZ1 = -3.7, BT = 0.86;
+box(BX0, XR, 0, BT, BZ0, BZ1, mats.charcoal);
+// face texture (with emissive fire)
+const lf = M({ map: lowerFace(false), emissiveMap: lowerFace(true), emissive: 0xffffff, emissiveIntensity: 1.6, roughness: 0.6 });
+plane(BZ1 - BZ0, BT, lf, V(BX0 - 0.002, BT / 2, (BZ0 + BZ1) / 2), -Math.PI / 2);
+box(BX0 - 0.04, XR, BT, BT + 0.04, BZ0, BZ1 + 0.04, mats.graniteBlack);             // black granite top
+box(BX0 + 0.06, XR - 0.25, BT + 0.04, BT + 0.065, -4.38, BZ1 - 0.02, M({ map: stoveTopTex, roughness: 0.5, metalness: 0.6 })); // wood-stove iron top
+// upper BBQ block
+const UX0 = 1.05, UZ1 = -4.42, UT = 1.85;
+box(UX0, XR, BT + 0.04, UT, BZ0, UZ1, mats.travertine);
+const bf = M({ map: bbqFace(false), emissiveMap: bbqFace(true), emissive: 0xffffff, emissiveIntensity: 1.8, roughness: 0.65 });
+plane(UZ1 - BZ0, UT - BT - 0.04, bf, V(UX0 - 0.002, (UT + BT + 0.04) / 2, (BZ0 + UZ1) / 2), -Math.PI / 2);
+box(UX0 - 0.05, XR, UT, UT + 0.04, BZ0, UZ1 + 0.05, mats.graniteBlack);
+// tapered chimney (same shape as the brick one), clad in travertine
+{
+  const h = HC - UT - 0.04; const g = new THREE.CylinderGeometry(0.42, 0.78, h, 4, 1, false, Math.PI / 4);
+  const m = new THREE.Mesh(g, M({ map: rep(travertineTex, 2, 1), roughness: 0.7, color: 0xcfc1aa })); m.scale.set(1, 1, 0.75);
+  m.position.set(1.65, UT + 0.04 + h / 2, BZ0 + 0.39); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+  box(1.0, 2.2, HC - 0.06, HC, BZ0, BZ0 + 0.85, mats.beam, false);
+}
+// tools rail + boards on the BBQ side
+box(1.2, 1.9, 1.95, 1.97, UZ1 - 0.02, UZ1 + 0.0, mats.gold, false);
+box(1.3, 1.5, 0.9, 1.25, UZ1 + 0.0, UZ1 + 0.03, mats.oak);
+// spice bottle
+cyl(0.03, 0.03, 0.14, M({ color: 0x6b2a12, roughness: 0.3 }), 1.0, BT + 0.11, -3.85);
+
+// ---------- fridge (new, stainless, same spot) ----------
+const FX0 = 1.42, FX1 = 2.16, FZ0 = -3.6, FZ1 = -2.86, FH = 1.86;
+const fr = new THREE.Mesh(new RoundedBoxGeometry(FX1 - FX0, FH, FZ1 - FZ0, 3, 0.02), mats.inox);
+fr.position.set((FX0 + FX1) / 2, FH / 2 + 0.02, (FZ0 + FZ1) / 2); fr.castShadow = true; fr.receiveShadow = true; scene.add(fr);
+box(FX0 + 0.01, FX1 - 0.01, 1.22, 1.225, FZ1 - 0.001, FZ1 + 0.002, M({ color: 0x222222 }), false);
+box(FX0 + 0.08, FX0 + 0.1, 1.3, 1.75, FZ1 + 0.0, FZ1 + 0.05, mats.blackMetal);
+box(FX0 + 0.08, FX0 + 0.1, 0.55, 1.12, FZ1 + 0.0, FZ1 + 0.05, mats.blackMetal);
+box(FX0 + 0.25, FX0 + 0.45, 1.45, 1.6, FZ1 + 0.002, FZ1 + 0.004, M({ color: 0x0a0a0a, roughness: 0.1 }), false); // display
+// framed sign kept from the original, on the right wall
+plane(0.32, 0.42, M({ map: signTex, roughness: 0.6 }), V(XR - 0.015, 1.95, -2.35), -Math.PI / 2);
+// wall sconces (up/down) on the right wall
+for (const z of [-1.4, -0.2]) { cyl(0.05, 0.05, 0.24, mats.blackMetal, XR - 0.07, 1.85, z, 24); }
+
+// ---------- dining: solid wood table + chairs ----------
+const TX = -0.05, TZ = -1.55, TL = 1.6, TW = 0.88, TH = 0.76;
+box(TX - TW / 2, TX + TW / 2, TH - 0.05, TH, TZ - TL / 2, TZ + TL / 2, mats.oak);
+for (const dx of [-1, 1]) for (const dz of [-1, 1]) box(TX + dx * (TW / 2 - 0.12) - 0.03, TX + dx * (TW / 2 - 0.12) + 0.03, 0, TH - 0.05, TZ + dz * (TL / 2 - 0.15) - 0.03, TZ + dz * (TL / 2 - 0.15) + 0.03, mats.blackMetal);
+function chair(x, z, ry) {
+  const g = new THREE.Group();
+  const add = (x0, x1, y0, y1, z0, z1, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.castShadow = true; m.receiveShadow = true; g.add(m); };
+  add(-0.22, 0.22, 0.42, 0.47, -0.22, 0.22, mats.fabric);
+  for (const a of [-0.19, 0.19]) for (const b of [-0.19, 0.19]) add(a - 0.015, a + 0.015, 0, 0.43, b - 0.015, b + 0.015, mats.blackMetal);
+  add(-0.21, 0.21, 0.6, 0.86, 0.2, 0.235, mats.oak);
+  for (const a of [-0.19, 0.19]) add(a - 0.015, a + 0.015, 0.45, 0.62, 0.2, 0.23, mats.blackMetal);
+  g.position.set(x, 0, z); g.rotation.y = ry; scene.add(g);
+}
+for (const dz of [-0.5, 0.35]) { chair(TX - TW / 2 - 0.12, TZ + dz, -Math.PI / 2 + (rnd() - 0.5) * 0.1); chair(TX + TW / 2 + 0.12, TZ + dz, Math.PI / 2 + (rnd() - 0.5) * 0.1); }
+chair(TX, TZ - TL / 2 - 0.15, Math.PI);
+// table decor
+cyl(0.13, 0.1, 0.06, M({ color: 0x2a2a2a, roughness: 0.4 }), TX, TH + 0.03, TZ);
+box(TX - 0.18, TX + 0.18, TH, TH + 0.004, TZ - 0.6, TZ + 0.6, M({ color: 0xcfc3ae, roughness: 1 }), false); // runner
+for (const dz of [-0.45, 0.45]) { cyl(0.035, 0.035, 0.002, M({ color: 0xffffff }), TX - 0.25, TH + 0.002, TZ + dz); }
+
+// ---------- lighting & fixtures ----------
+scene.add(new THREE.HemisphereLight(0xfff1dd, 0x3a3530, 0.18));
+const warm = 0xffd6a5;
+// modern ceiling fan (black + wood blades, LED)
+{
+  const fx = TX, fz = TZ - 0.35, fy = HC - 0.55;
+  cyl(0.018, 0.018, 0.4, mats.blackMetal, fx, HC - 0.2, fz, 12);
+  cyl(0.15, 0.17, 0.12, mats.blackMetal, fx, fy, fz);
+  const disk = cyl(0.13, 0.13, 0.01, new THREE.MeshBasicMaterial({ color: 0xfff2dc }), fx, fy - 0.065, fz);
+  for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.012, 0.15), mats.freijo); const a = i * Math.PI * 2 / 3 + 0.4; b.position.set(fx + Math.cos(a) * 0.47, fy + 0.02, fz + Math.sin(a) * 0.47); b.rotation.y = -a; b.rotation.x = 0.08; b.castShadow = true; scene.add(b); }
+  const l = new THREE.PointLight(warm, 5.5, 0, 2); l.position.set(fx, fy - 0.15, fz); l.castShadow = true; l.shadow.mapSize.set(2048, 2048); l.shadow.bias = -0.002; l.shadow.radius = 6; scene.add(l);
+}
+// pendants over the counter
+for (const z of [-4.1, -2.85, -1.6]) {
+  const px = -1.72, py = 1.78;
+  cyl(0.004, 0.004, HC - py - 0.12, mats.blackMetal, px, (HC + py + 0.12) / 2, z, 6);
+  const sh = new THREE.Mesh(new THREE.SphereGeometry(0.13, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), M({ color: 0x141414, roughness: 0.4, metalness: 0.5, side: THREE.DoubleSide }));
+  sh.position.set(px, py, z); scene.add(sh);
+  const inner = new THREE.Mesh(new THREE.CircleGeometry(0.11, 24), M({ color: 0xc9a46a, emissive: 0xffd9a0, emissiveIntensity: 2.5 })); inner.rotation.x = Math.PI / 2; inner.position.set(px, py + 0.01, z); scene.add(inner);
+  const l = new THREE.SpotLight(warm, 9, 0, 1.0, 0.6, 2); l.position.set(px, py - 0.02, z); l.target.position.set(px, 0, z); scene.add(l.target);
+  l.castShadow = z === -2.85; l.shadow.mapSize.set(1024, 1024); scene.add(l);
+}
+// recessed spots (emissive disks + lights)
+const spotDisk = new THREE.MeshBasicMaterial({ color: 0xfff0d8 });
+const spots = [[1.2, -3.9], [1.2, -2.2], [1.2, -0.6], [-0.4, -4.3], [0.3, -4.3]];
+spots.forEach(([x, z], i) => {
+  const d = new THREE.Mesh(new THREE.CircleGeometry(0.045, 20), spotDisk); d.rotation.x = Math.PI / 2; d.position.set(x, HC - 0.185, z); scene.add(d);
+  const s = new THREE.SpotLight(warm, 7, 0, 0.75, 0.7, 2); s.position.set(x, HC - 0.2, z);
+  s.target.position.set(x + (i < 3 ? 0.4 : 0), 0, z - (i >= 3 ? 0.4 : 0)); scene.add(s.target); scene.add(s);
+});
+// wall-washers on ripado & chimney
+{ const s = new THREE.SpotLight(warm, 6, 0, 0.6, 0.8, 2); s.position.set(-0.3, HC - 0.2, ZB + 0.5); s.target.position.set(-0.3, 0.5, ZB); scene.add(s.target); scene.add(s); }
+{ const s = new THREE.SpotLight(warm, 5, 0, 0.5, 0.8, 2); s.position.set(0.9, HC - 0.2, -4.4); s.target.position.set(1.6, 1.6, -4.9); scene.add(s.target); scene.add(s); }
+// LED strip lights (approximated) under the shelf, under the counter and sconces
+const strip = (x, y, z, i, c = 0xffd6a0, d = 1.5) => { const l = new THREE.PointLight(c, i, d, 2); l.position.set(x, y, z); scene.add(l); };
+for (const z of [-4.4, -3.2, -2.0, -0.8]) strip(CX1 + 0.08, 0.08, z, 0.35, 0xffd6a0, 1.2);
+strip(-0.6, 1.38, ZB + 0.2, 0.5); strip(0.2, 1.38, ZB + 0.2, 0.5);
+for (const z of [-1.4, -0.2]) { strip(XR - 0.1, 2.05, z, 0.6, 0xffd6a0, 1.4); strip(XR - 0.1, 1.68, z, 0.6, 0xffd6a0, 1.4); }
+// fire glow
+strip(0.6, 0.35, -4.9, 0.8, 0xff7a2a, 2.0); strip(0.85, 1.25, -4.8, 0.7, 0xff7a2a, 2.0); strip(0.6, 0.5, -3.95, 0.4, 0xff7a2a, 1.5);
+// soft fill from the open front / camera side
+{ const d = new THREE.DirectionalLight(0xdfe6ff, 0.12); d.position.set(0, 2, 4); scene.add(d); }
+
+// ---------- camera ----------
+let cam;
+if (VIEW === '1') {
+  cam = new THREE.PerspectiveCamera(58, W / H, 0.05, 50);
+  cam.position.set(-0.25, 1.58, 1.55); cam.lookAt(0.2, 1.1, -5);
+} else if (VIEW === '3') {
+  cam = new THREE.PerspectiveCamera(60, W / H, 0.05, 50);
+  cam.position.set(-1.05, 1.6, -1.0); cam.lookAt(1.35, 1.05, -4.7);
+} else {
+  cam = new THREE.PerspectiveCamera(62, W / H, 0.05, 50);
+  cam.position.set(0.2, 1.65, -0.6); cam.lookAt(-1.75, 0.75, -3.3);
+}
+renderer.render(scene, cam);
+window.done = true;
+</script></body></html>
